@@ -1,4 +1,4 @@
-
+clear all
 set maxvar 10000
 use "D:\BD_2022_DHS_09242024_90_219684\BDIR81DT\BDIR81FL.DTA"
 
@@ -44,14 +44,14 @@ gen soon=0
 gen many=0
 
 * (i) Mother's age < 18 at childbirth
-replace young=1 if age_at_birth < 18
+replace young=1 if age_at_birth < 18 & age_at_birth!=.
 
 * (ii) Mother's age > 34 at childbirth
-replace old=1 if age_at_birth > 34
+replace old=1 if age_at_birth > 34 & age_at_birth!=.
 
 * (iii) Birth interval < 24 months since preceding birth
-* First births have v222 missing -> correctly excluded from "soon" risk
-replace soon=1 if v222 < 24 & v222!=.
+
+replace soon=1 if b11_01<24 & b11_01!=.
 
 * (iv) Birth order 4 or higher
 replace many=1 if v201 > 3 & v201!=.
@@ -64,109 +64,8 @@ replace hrfb = 1 if (young==1 | old==1 | soon==1 | many==1)
 label var hrfb "High-risk fertility behaviour (any of 4 conditions)"
 
 
-//single risk:
-gen cm_riskw_u18=0 
-replace cm_riskw_u18=1 if young==1 & old==0 & soon==0 & many==0
-label var cm_riskw_u18 "Currently married women less than 18 years"
-
-//Birth risks - over 34
-gen cm_riskw_o34=0
-replace cm_riskw_o34=1 if young==0 & old==1 & soon==0 & many==0 
-label var cm_riskw_o34 "Currently married women over 34 years"
-
-//Birth risk - interval <24months
-gen cm_riskw_interval=0
-replace cm_riskw_interval=1 if young==0 & old==0 & soon==1 & many==0
-label var cm_riskw_interval "Currently married women with <24mos since preceding birth"
-
-//Birth risk - birth order of 4 or more
-gen cm_riskw_order=0
-replace cm_riskw_order=1 if young==0 & old==0 & soon==0 & many==1
-label var cm_riskw_order "Currently married women with a birth order 4 or higher"
-
-//Any single high-risk category
-gen cm_riskw_any_single=0
-replace cm_riskw_any_single=1 if cm_riskw_u18+cm_riskw_o34+cm_riskw_interval+cm_riskw_order>0
-label var cm_riskw_any_single "Currently married women in any single high-risk category"
-
-svy:tab cm_riskw_any_single
 
 
-//multiple risk calculation:
-
-//Birth risk - too young and short interval
-gen cm_riskw_mult1=0
-replace cm_riskw_mult1=1 if young==1 & old==0 & soon==1 & many==0
-replace cm_riskw_mult1=1 if young==1 & old==0 & soon==0 & many==1
-replace cm_riskw_mult1=1 if young==1 & old==0 & soon==1 & many==1
-label var cm_riskw_mult1 "Currently married women with multiple risks - under age 18 and short interval"
-
-//Birth risk - older and short interval
-gen cm_riskw_mult2=0
-replace cm_riskw_mult2=1 if young==0 & old==1 & soon==1 & many==0
-label var cm_riskw_mult2 "Currently married women with multiple risks - over age 34 and short interval"
-
-//Birth risk - older and high birth order
-gen cm_riskw_mult3=0
-replace cm_riskw_mult3=1 if young==0 & old==1 & soon==0 & many==1
-label var cm_riskw_mult3 "Currently married women with multiple risks - over age 34 and high order"
-
-//Birth risk - older and short interval and high birth order
-gen cm_riskw_mult4=0
-replace cm_riskw_mult4=1 if young==0 & old==1 & soon==1 & many==1
-label var cm_riskw_mult4 "Currently married women with multiple risks - over age 34 and short interval and high order"
-
-//Birth risk - short interval and high birth order
-gen cm_riskw_mult5=0
-replace cm_riskw_mult5=1 if young==0 & old==0 & soon==1 & many==1
-label var cm_riskw_mult5 "Currently married women with multiple risks - short interval and high order"
-
-//Any multiple risk
-gen cm_riskw_any_mult=0
-replace cm_riskw_any_mult=1 if cm_riskw_mult1+cm_riskw_mult2+cm_riskw_mult3+cm_riskw_mult4+cm_riskw_mult5 >0
-label var cm_riskw_any_mult "Currently married women in any multiple risk category"
-
-// Survey-weighted prevalence
-svy: tabulate cm_riskw_any_single
-svy: tabulate cm_riskw_any_mult
-
-
-
-*** ---- Unweighted + weighted frequencies for each component ----
-tab young
-tab old
-tab soon
-tab many
-svy: tab young
-svy: tab old
-svy: tab soon
-svy: tab many
-
-*** ---- One vs multiple risk ----
-egen n_risk = rowtotal(young old soon many)
-
-gen risk_cat = 0
-replace risk_cat = 1 if n_risk==1
-replace risk_cat = 2 if n_risk>=2
-label define riskcat_lbl 0 "No risk" 1 "One risk" 2 "Multiple risks"
-label values risk_cat riskcat_lbl
-
-tab risk_cat
-svy: tab risk_cat
-
-
-
-*** ---- True four-way overlap table ----
-* Build a single combination code (16 possible patterns) instead of pairwise 2x2s
-gen risk_pattern = young*1000 + old*100 + soon*10 + many
-label var risk_pattern "Combination code: young-old-soon-many"
-
-tab risk_pattern
-svy: tab risk_pattern
-
-* Human-readable version
-gen pattern_str = string(young) + string(old) + string(soon) + string(many)
-tab pattern_str
 
 
 
@@ -493,6 +392,43 @@ svy: tab included community_wealth, row
 svy: tab included v024, row
 
 
+
+* ============================================================
+* Program: for a given categorical variable, print
+*   - weighted % of each category by included/excluded (svy: tab)
+*   - a category-specific ASD (dichotomized dummy vs all other categories)
+* ============================================================
+capture program drop catbalance
+program define catbalance
+    syntax varname(numeric)
+    local v `varlist'
+    di as text _newline "=========================================="
+    di as text "Variable: `v'"
+    di as text "=========================================="
+
+    * Overall variable-level design-based test (one P-value for the header row)
+    svy: tab `v' included, row pearson se ci
+
+    * Category-specific standardized differences
+    quietly levelsof `v' if !missing(`v'), local(levels)
+    foreach l of local levels {
+        capture drop _dummy
+        quietly gen _dummy = (`v'==`l') if !missing(`v')
+        di as text _newline "-- Category `l' of `v': dichotomized ASD --"
+        quietly stddiff _dummy, by(included)
+        stddiff _dummy, by(included)
+    }
+    capture drop _dummy
+end
+
+* ============================================================
+* Run for every predictor
+* ============================================================
+foreach v of varlist age_cat v025 v190 v106 v024 religion_cat hhsize ///
+    community_wealth parity_cat {
+    catbalance `v'
+	}
+
 drop if hrfb==.
 
 
@@ -587,8 +523,68 @@ tab community_wealth hrfb, row
 tab v025 hrfb, row
 tab v024 hrfb, row 
 
+cd "D:\Research(MJU)\Project-2\datasets"
 
+*** ---- Complete 16-cell cross-tabulation ----
+gen str4 pattern_str = string(young) + string(old) + string(soon) + string(many)
 
+* 1. Unweighted counts and weighted proportions by observed pattern
+preserve
+    gen one = 1
+    collapse (sum) n=one (sum) wsum=wgt, by(pattern_str)
+    egen totw = total(wsum)
+    egen totn = total(n)
+    gen pct_unw = 100*n/totn
+    gen pct_w   = 100*wsum/totw
+    keep pattern_str n pct_unw pct_w
+    tempfile observed
+    save `observed'
+restore
+
+* 2. Build the full 16-row grid in young-old-soon-many order
+clear
+set obs 16
+gen str4 pattern_str = ""
+local i = 0
+forvalues y = 0/1 {
+  forvalues o = 0/1 {
+    forvalues s = 0/1 {
+      forvalues m = 0/1 {
+        local ++i
+        replace pattern_str = "`y'`o'`s'`m'" in `i'
+      }
+    }
+  }
+}
+
+* 3. Merge observed counts; unmatched cells are true zeros
+merge 1:1 pattern_str using `observed', nogen
+replace n      = 0 if missing(n)
+replace pct_unw = 0 if missing(pct_unw)
+replace pct_w   = 0 if missing(pct_w)
+
+* 4. Label every row
+gen status = "Observed"
+replace status = "Structurally impossible" if substr(pattern_str,1,2)=="11"
+replace status = "Possible, zero observed" if n==0 & status=="Observed"
+
+gen label = ""
+replace label = "No risk"                                   if pattern_str=="0000"
+replace label = "High birth order only"                     if pattern_str=="0001"
+replace label = "Short interval only"                       if pattern_str=="0010"
+replace label = "Short interval + high birth order"         if pattern_str=="0011"
+replace label = "Older age (>34) only"                      if pattern_str=="0100"
+replace label = "Older age + high birth order"              if pattern_str=="0101"
+replace label = "Older age + short interval"                if pattern_str=="0110"
+replace label = "Older age + short interval + high order"   if pattern_str=="0111"
+replace label = "Young age (<18) only"                      if pattern_str=="1000"
+replace label = "Young age + high birth order"              if pattern_str=="1001"
+replace label = "Young age + short interval"                if pattern_str=="1010"
+replace label = "Young age + short interval + high order"   if pattern_str=="1011"
+replace label = "Young + older (impossible)"                if substr(pattern_str,1,2)=="11"
+
+list pattern_str label n pct_unw pct_w status, sepby(status) noobs
+export excel using "Table_S2_16cell.xlsx", firstrow(variables) replace
 
 
 
@@ -612,35 +608,35 @@ tab v024 hrfb, row
 // svy:logit cm_riskw_any_single i.contra_type
 
 //
-keep hrfb ///
-v021 all_media v025 v106 v024 community_wealth ///
-v701 v714 husband_occupation v190 hist_preg_loss v151 age_marriage ///
-we_dvjustify_onereas we_decide_all religion_cat hhsize rh_anc_4vs contra_type ///
+// keep hrfb wgt ///
+// v021 all_media v025 v106 v024 community_wealth ///
+// v701 v714 husband_occupation v190 hist_preg_loss v151 age_marriage ///
+// we_dvjustify_onereas we_decide_all religion_cat hhsize rh_anc_4vs contra_type ///
+// //
+// // //
+// // //
+// // //
+// // //
+// // //
+// //
+// rename all_media media_exposure
+// rename v024 Division
+// rename v025 Living_place
+// rename v106 Woman_edu_level
+// rename v701 Husbands_edu_level
+// rename v714 Working_status
+// rename v190 Wealth_index
 //
+// rename v151 sex_HH_head
+// rename we_dvjustify_onereas Wife_beating_justified
+// rename we_decide_all HH_decision_making
+// rename rh_anc_4vs ANC_visit
 // //
-// //
-// //
-// //
-// //
-//
-rename all_media media_exposure
-rename v024 Division
-rename v025 Living_place
-rename v106 Woman_edu_level
-rename v701 Husbands_edu_level
-rename v714 Working_status
-rename v190 Wealth_index
 
-rename v151 sex_HH_head
-rename we_dvjustify_onereas Wife_beating_justified
-rename we_decide_all HH_decision_making
-rename rh_anc_4vs ANC_visit
-//
-
 //
 //
-cd "D:\Research(MJU)\Project-2\datasets"
-save "HRFB_ML_Dataset(revised4).dta",replace
+// cd "D:\Research(MJU)\Project-2\datasets"
+// save "HRFB_ML_Dataset(revised4).dta",replace
 
 //
 //
